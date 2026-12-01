@@ -237,32 +237,70 @@ let currentSearch = '';
 let statusMenuTarget = null;
 
 // ── persistence ───────────────────────────────────────────────────────────────
+const CACHE_KEY = 'milya_state_' + GIST_ID;
+
+function currentState() {
+  return { project: 'ул. Михаила Миля 17, кв. 95', savedAt: Date.now(),
+           tasks: state, custom: customTasks, extraSections, hiddenSections, sectionTitles, stageTitles };
+}
+function applyState(d) {
+  state = d.tasks || {};
+  customTasks = d.custom || {};
+  extraSections = d.extraSections || {};
+  hiddenSections = d.hiddenSections || [];
+  sectionTitles = d.sectionTitles || {};
+  stageTitles = d.stageTitles || {};
+}
+function readCache() {
+  try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch(e) { return null; }
+}
+function writeCache(d) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(d)); } catch(e) {}
+}
+
 async function loadState() {
+  const cached = readCache();
+  if (cached) applyState(cached);   // сначала локальная копия: страница не бывает «пустой» после F5
+  render();
+  let remote = null;
   try {
-    const url = `https://gist.githubusercontent.com/${GH_USER}/${GIST_ID}/raw/${GIST_FILE}?t=${Date.now()}`;
-    const r = await fetch(url);
-    if (r.ok) {
-      const d = await r.json();
-      state = d.tasks || {};
-      customTasks = d.custom || {};
-      extraSections = d.extraSections || {};
-      hiddenSections = d.hiddenSections || [];
-      sectionTitles = d.sectionTitles || {};
-      stageTitles = d.stageTitles || {};
+    const token = localStorage.getItem('gh_token');
+    if (token) {
+      // через API — отдаёт свежие данные без кэша CDN
+      const r = await fetch(`https://api.github.com/gists/${GIST_ID}?t=${Date.now()}`, {
+        headers: { 'Authorization': 'Bearer ' + token.trim(), 'Accept': 'application/vnd.github+json' } });
+      if (r.ok) { const j = await r.json(); remote = JSON.parse(j.files[GIST_FILE].content); }
+    }
+    if (!remote) {
+      const r = await fetch(`https://gist.githubusercontent.com/${GH_USER}/${GIST_ID}/raw/${GIST_FILE}?t=${Date.now()}`);
+      if (r.ok) remote = await r.json();
     }
   } catch(e) { console.log('load error', e); }
-  render();
+
+  if (remote) {
+    const remoteAt = remote.savedAt || 0;
+    const cacheAt = cached ? (cached.savedAt || 0) : 0;
+    if (cached && cacheAt > remoteAt) {
+      // локальная копия новее: значит сохранение не доехало до облака — показываем её и досылаем
+      applyState(cached); render();
+      if (localStorage.getItem('gh_token')) { showStatus('Локальная версия новее — отправляю в облако'); saveToGist(); }
+    } else {
+      applyState(remote); writeCache(remote); render();
+    }
+  } else if (!cached) {
+    showStatus('Не удалось загрузить состояние — проверь интернет');
+  }
 }
 
 async function saveToGist() {
   const btn = document.getElementById('save-btn');
-  const statusEl = document.getElementById('save-status');
   btn.textContent = '⏳ Сохраняю…'; btn.disabled = true;
+  const snapshot = currentState();
+  writeCache(snapshot);   // локально фиксируем сразу: задача не пропадёт даже при F5 до ответа сервера
   try {
     const token = getToken();
     if (!token) { showStatus('Токен не найден — введи его при запросе'); return; }
-    const payload = { files: { [GIST_FILE]: { content: JSON.stringify(
-      { project:'ул. Михаила Миля 17, кв. 95', tasks: state, custom: customTasks, extraSections, hiddenSections, sectionTitles, stageTitles }, null, 2) } } };
+    const payload = { files: { [GIST_FILE]: { content: JSON.stringify(snapshot, null, 2) } } };
     const r = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
       method: 'PATCH',
       headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json',
@@ -270,8 +308,8 @@ async function saveToGist() {
       body: JSON.stringify(payload)
     });
     if (r.ok) { dirty = false; btn.style.display = 'none'; showStatus('✓ Сохранено'); }
-    else showStatus('Ошибка: ' + r.status);
-  } catch(e) { showStatus('Ошибка: ' + e.message); }
+    else showStatus('Ошибка ' + r.status + ' — данные остались в этом браузере');
+  } catch(e) { showStatus('Ошибка: ' + e.message + ' — данные остались в браузере'); }
   btn.textContent = '💾 Сохранить'; btn.disabled = false;
 }
 
