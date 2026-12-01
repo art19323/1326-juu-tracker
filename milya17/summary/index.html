@@ -168,6 +168,15 @@
     padding:6pt 12pt;border-radius:20pt;cursor:pointer}
   .docnav button:hover{opacity:.88}
   @media print{ .docnav{display:none} .sheet{padding:0} }
+
+  /* ---------- редактирование сводки ---------- */
+  #doc.editing { outline: 2px dashed #4f46e5; outline-offset: 6pt; background: #fffdf6; }
+  #doc.editing * { outline-color: #e4e0ff; }
+  .docnav button#saveBtn { background: #16a34a; }
+  .toast { position: fixed; left: 50%; bottom: 18pt; transform: translateX(-50%);
+    background: #1a1a1a; color: #fff; padding: 7pt 14pt; border-radius: 20pt;
+    font-size: 8.6pt; z-index: 50; display: none; }
+  @media print { .docnav, .toast { display: none; } }
 </style>
 </head>
 
@@ -177,9 +186,12 @@
 <div class="docnav">
   <a href="../">← Задачи проекта</a>
   <span class="grow"></span>
+  <button id="editBtn" onclick="toggleEdit()">✎ Редактировать</button>
+  <button id="saveBtn" onclick="saveDoc()" style="display:none;background:#16a34a">💾 Сохранить</button>
   <button onclick="window.print()">🖨 Печать / PDF</button>
 </div>
 
+<div id="doc">
 <header class="doc-head">
   <div class="kicker">Сводка по объекту · дизайн-проект</div>
   <h1>ул. Михаила Миля 17, кв. 95</h1>
@@ -324,8 +336,80 @@
 
 <footer class="doc-foot">
   <span>ул. Михаила Миля 17, кв. 95 — сводка по проекту</span>
-  <span>версия 7 · дополняется</span>
+  <span>версия 8 · дополняется</span>
 </footer>
 </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script>
+const GIST_ID = "8da113761c6df3f7861a213528e9b874";
+const SUM_FILE = "milya17-summary.html";
+const DOC_REV = "2026-12-01T13:02:32Z";           // время публикации этой версии: правки старше неё перекрываются
+const CACHE_KEY = 'milya_summary_' + GIST_ID;
+let editing = false;
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 2600);
+}
+function applyDoc(html) {
+  const d = document.getElementById('doc');
+  if (d && html) d.innerHTML = html;
+}
+async function loadDoc() {
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(CACHE_KEY)); } catch(e) {}
+  if (cached && cached.html) applyDoc(cached.html);
+  let remote = null;
+  try {
+    const token = localStorage.getItem('gh_token');
+    if (token) {
+      const r = await fetch(`https://api.github.com/gists/${GIST_ID}?t=${Date.now()}`,
+        { headers: { 'Authorization': 'Bearer ' + token.trim(), 'Accept': 'application/vnd.github+json' } });
+      if (r.ok) {
+        const j = await r.json();
+        if (j.files && j.files[SUM_FILE]) remote = JSON.parse(j.files[SUM_FILE].content);
+      }
+    }
+    if (!remote) {
+      const r = await fetch(`https://gist.githubusercontent.com/art19323/${GIST_ID}/raw/${SUM_FILE}?t=${Date.now()}`);
+      if (r.ok) remote = await r.json();
+    }
+  } catch(e) { console.log('summary load error', e); }
+
+  const fresh = [remote, cached].find(x => x && x.html && x.savedAt && new Date(x.savedAt) > new Date(DOC_REV));
+  if (fresh) applyDoc(fresh.html);
+}
+function toggleEdit() {
+  const d = document.getElementById('doc');
+  editing = !editing;
+  d.contentEditable = editing ? 'true' : 'false';
+  d.classList.toggle('editing', editing);
+  document.getElementById('editBtn').textContent = editing ? '✓ Готово' : '✎ Редактировать';
+  document.getElementById('saveBtn').style.display = editing ? 'inline-block' : 'none';
+  if (editing) d.focus();
+}
+async function saveDoc() {
+  const html = document.getElementById('doc').innerHTML;
+  const obj = { savedAt: new Date().toISOString(), html };
+  localStorage.setItem(CACHE_KEY, JSON.stringify(obj));
+  let token = localStorage.getItem('gh_token');
+  if (!token) token = prompt('GitHub токен (как на странице задач):');
+  if (!token) { toast('Правка сохранена только в этом браузере'); return; }
+  localStorage.setItem('gh_token', token.trim());
+  try {
+    const r = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
+      method: 'PATCH',
+      headers: { 'Authorization': 'Bearer ' + token.trim(), 'Content-Type': 'application/json',
+                 'Accept': 'application/vnd.github+json' },
+      body: JSON.stringify({ files: { [SUM_FILE]: { content: JSON.stringify(obj) } } })
+    });
+    toast(r.ok ? '✓ Сохранено' : 'Ошибка ' + r.status);
+  } catch(e) { toast('Ошибка: ' + e.message); }
+}
+loadDoc();
+</script>
 </body>
 </html>
