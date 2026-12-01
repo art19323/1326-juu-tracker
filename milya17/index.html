@@ -157,7 +157,6 @@ main{padding:16px 20px;max-width:900px;margin:0 auto;display:flex;flex-direction
 .add-sec-row{padding:9px 16px 11px 28px;border-top:1px dashed var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .add-sec-btn{background:none;border:1px dashed var(--border);color:var(--muted);padding:4px 12px;border-radius:20px;cursor:pointer;font-size:11.5px}
 .add-sec-btn:hover{border-color:var(--accent2);color:var(--accent2)}
-.sec-restore{background:none;border:0;color:var(--accent2);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline}
 </style>
 </head>
 <body>
@@ -474,25 +473,19 @@ function addSection(stageId) {
 function deleteSection(secId, stageId, isBuiltin) {
   const found = findSectionDef(secId);
   const title = found ? found.sec.title : '';
-  const msg = isBuiltin
-    ? 'Удалить папку «' + title + '»?\nПапка скроется, задачи внутри сохранятся — вернуть можно ссылкой внизу этапа.'
-    : 'Удалить папку «' + title + '»?\nВсе задачи внутри этой папки будут удалены.';
-  if (!confirm(msg)) return;
+  if (!confirm('Удалить папку «' + title + '»?\nВсе задачи внутри неё будут удалены безвозвратно.')) return;
+  // удаление окончательное: вшитая папка запоминается как удалённая, добавленная пропадает совсем
   if (isBuiltin) {
     if (hiddenSections.indexOf(secId) === -1) hiddenSections.push(secId);
+    document.querySelectorAll('#tasks_' + secId + ' .task').forEach(el => {
+      const tid = el.id.replace('t_', '');
+      if (tid) { if (typeof state[tid] === 'string') state[tid] = {status: state[tid]}; state[tid] = state[tid] || {}; state[tid].deleted = true; }
+    });
   } else {
     extraSections[stageId] = (extraSections[stageId] || []).filter(s => s.id !== secId);
-    (customTasks[secId] || []).forEach(t => { delete state[t.id]; });
-    delete customTasks[secId];
   }
-  markDirty(); render();
-}
-
-function restoreSections(stageId) {
-  const st = STAGES.find(s => s.id === stageId);
-  if (!st) return;
-  const ids = st.sections.map(s => s.id);
-  hiddenSections = hiddenSections.filter(id => ids.indexOf(id) === -1);
+  (customTasks[secId] || []).forEach(t => { delete state[t.id]; });
+  delete customTasks[secId];
   markDirty(); render();
 }
 
@@ -643,9 +636,7 @@ function render() {
 
     const addSecRow = document.createElement('div');
     addSecRow.className = 'add-sec-row';
-    const hiddenHere = stage.sections.filter(s => hiddenSections.indexOf(s.id) !== -1).length;
-    addSecRow.innerHTML = `<button class="add-sec-btn" onclick="addSection('${stage.id}')">＋ Папка</button>` +
-      (hiddenHere ? `<button class="sec-restore" onclick="restoreSections('${stage.id}')">вернуть скрытые папки (${hiddenHere})</button>` : '');
+    addSecRow.innerHTML = `<button class="add-sec-btn" onclick="addSection('${stage.id}')">＋ Папка</button>`;
     body.appendChild(addSecRow);
 
     stEl.appendChild(header);
