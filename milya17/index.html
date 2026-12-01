@@ -149,6 +149,9 @@ main{padding:16px 20px;max-width:900px;margin:0 auto;display:flex;flex-direction
 
 /* ── пользовательские папки (разделы этапа) ── */
 .sec-del{background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:0 3px;opacity:.45;line-height:1;transition:opacity .15s}
+.sec-edit,.stage-edit{background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:0 3px;opacity:.4;line-height:1;transition:opacity .15s}
+.section-header:hover .sec-edit,.stage-header:hover .stage-edit{opacity:.9}
+.sec-edit:hover,.stage-edit:hover{opacity:1!important;color:var(--accent2)}
 .section-header:hover .sec-del{opacity:.9}
 .sec-del:hover{opacity:1!important;color:#dc2626}
 .add-sec-row{padding:9px 16px 11px 28px;border-top:1px dashed var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -212,6 +215,8 @@ let state = {};       // taskId -> {status, text?, custom?}
 let customTasks = {}; // sectionId -> [{id,text,status}]
 let extraSections = {};  // stageId -> [{id,title}] — папки, добавленные со страницы
 let hiddenSections = []; // id вшитых папок, удалённых со страницы (данные сохраняются)
+let sectionTitles = {};  // secId -> свой заголовок папки (переименование)
+let stageTitles = {};    // stageId -> свой заголовок этапа (переименование)
 let dirty = false;
 let currentFilter = 'all';
 let currentSearch = '';
@@ -228,6 +233,8 @@ async function loadState() {
       customTasks = d.custom || {};
       extraSections = d.extraSections || {};
       hiddenSections = d.hiddenSections || [];
+      sectionTitles = d.sectionTitles || {};
+      stageTitles = d.stageTitles || {};
     }
   } catch(e) { console.log('load error', e); }
   render();
@@ -241,7 +248,7 @@ async function saveToGist() {
     const token = getToken();
     if (!token) { showStatus('Токен не найден — введи его при запросе'); return; }
     const payload = { files: { [GIST_FILE]: { content: JSON.stringify(
-      { project:'ул. Михаила Миля 17, кв. 95', tasks: state, custom: customTasks, extraSections, hiddenSections }, null, 2) } } };
+      { project:'ул. Михаила Миля 17, кв. 95', tasks: state, custom: customTasks, extraSections, hiddenSections, sectionTitles, stageTitles }, null, 2) } } };
     const r = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
       method: 'PATCH',
       headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json',
@@ -400,6 +407,46 @@ function applyRename(tid, secId, text) {
 }
 
 
+// ── переименование папок и этапов (карандаш на заголовке) ────────────────────
+function inlineEdit(box, onSave) {
+  if (!box || box.dataset.editing) return;
+  const old = box.textContent;
+  box.dataset.editing = '1';
+  box.textContent = '';
+  const inp = document.createElement('input');
+  inp.className = 'rename-input';
+  inp.value = old;
+  box.appendChild(inp);
+  inp.focus(); inp.select();
+  const finish = (save) => {
+    if (!box.dataset.editing) return;
+    delete box.dataset.editing;
+    const val = inp.value.trim();
+    if (inp.parentNode) inp.remove();
+    box.textContent = old;
+    if (save && val && val !== old) onSave(val);
+  };
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('click', e => e.stopPropagation());
+  inp.addEventListener('blur', () => finish(true));
+}
+
+function startRenameSection(secId) {
+  const head = document.getElementById('sh_' + secId);
+  const box = head && head.querySelector('.section-label');
+  inlineEdit(box, v => { sectionTitles[secId] = v; markDirty(); render(); });
+}
+
+function startRenameStage(stageId) {
+  const head = document.getElementById('sth_' + stageId);
+  const box = head && head.querySelector('.stage-name');
+  inlineEdit(box, v => { stageTitles[stageId] = v; markDirty(); render(); });
+}
+
 // ── пользовательские папки внутри этапов ─────────────────────────────────────
 function findSectionDef(secId) {
   for (const st of STAGES) {
@@ -508,11 +555,15 @@ function render() {
 
     const header = document.createElement('div');
     header.className = 'stage-header';
-    const label = isGeneral ? 'Общие вопросы проекта' : (stage.is_folder ? stage.title : stage.title.replace(/^Этап \d+ · /,''));
+    header.id = 'sth_' + stage.id;
+    const baseTitle = stageTitles[stage.id] || stage.title;
+    const label = stageTitles[stage.id] ? baseTitle
+      : (isGeneral ? 'Общие вопросы проекта' : (stage.is_folder ? baseTitle : baseTitle.replace(/^Этап \d+ · /,'')));
     header.innerHTML = `
       <span class="pfill"></span>
       <span class="stage-num">${isGeneral?'★':(stage.is_folder?'📁':'Этап '+stage.id)}</span>
       <span class="stage-name">${escHtml(label)}</span>
+      <button class="stage-edit" title="Переименовать этап" onclick="event.stopPropagation();startRenameStage('${stage.id}')">✎</button>
       <span class="stage-meta">
         <span class="stage-pct"></span>
         <span class="mini-bar"><span class="mini-fill" style="width:0%"></span></span>
@@ -534,8 +585,10 @@ function render() {
 
       const sh = document.createElement('div');
       sh.className = 'section-header';
-      sh.innerHTML = `<span class="pfill"></span><span class="section-label">${escHtml(sec.title)}</span>
+      sh.id = 'sh_' + sec.id;
+      sh.innerHTML = `<span class="pfill"></span><span class="section-label">${escHtml(sectionTitles[sec.id] || sec.title)}</span>
         <span class="section-count" id="cnt_${sec.id}"></span>
+        <button class="sec-edit" title="Переименовать папку" onclick="event.stopPropagation();startRenameSection('${sec.id}')">✎</button>
         <button class="sec-del" title="Удалить папку" onclick="event.stopPropagation();deleteSection('${sec.id}','${stage.id}',${isBuiltin})">✕</button>
         <span class="sec-chevron">▾</span>`;
       sh.onclick = () => secEl.classList.toggle('open');
