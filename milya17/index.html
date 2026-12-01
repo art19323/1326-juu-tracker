@@ -215,6 +215,21 @@ let customTasks = {}; // sectionId -> [{id,text,status}]
 let extraSections = {};  // stageId -> [{id,title}] — папки, добавленные со страницы
 let hiddenSections = []; // id вшитых папок, удалённых со страницы (данные сохраняются)
 let sectionTitles = {};  // secId -> свой заголовок папки (переименование)
+// какие этапы и папки раскрыты — запоминаем в браузере, чтобы после обновления страницы
+// задачи не «пропадали» в свёрнутых папках
+const OPEN_KEY = 'milya_open_' + GIST_ID;
+function getOpenState() {
+  try { return JSON.parse(localStorage.getItem(OPEN_KEY)) || {stages: [], secs: []}; }
+  catch(e) { return {stages: [], secs: []}; }
+}
+function rememberOpen() {
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify({
+      stages: [...document.querySelectorAll('.stage.open')].map(e => e.id),
+      secs: [...document.querySelectorAll('.section.open')].map(e => e.id)
+    }));
+  } catch(e) {}
+}
 let stageTitles = {};    // stageId -> свой заголовок этапа (переименование)
 let dirty = false;
 let currentFilter = 'all';
@@ -468,6 +483,7 @@ function addSection(stageId) {
   markDirty(); render();
   const el = document.getElementById('sec_' + newId);
   if (el) el.classList.add('open');
+  rememberOpen();
 }
 
 function deleteSection(secId, stageId, isBuiltin) {
@@ -547,12 +563,15 @@ function render() {
   const prevStages = new Set([...main.querySelectorAll('.stage.open')].map(e => e.id));
   const prevSecs = new Set([...main.querySelectorAll('.section.open')].map(e => e.id));
   const firstRender = main.children.length === 0;
+  const saved = firstRender ? getOpenState() : null;
   main.innerHTML = '';
   STAGES.forEach((stage, si) => {
     const isGeneral = !!stage.is_general;
     const stEl = document.createElement('div');
     stEl.id = 'stage_' + stage.id;
-    const stageOpen = firstRender ? (si === 0 || stage.id === 'I') : prevStages.has(stEl.id);
+    const stageOpen = firstRender
+      ? (saved.stages.length ? saved.stages.indexOf(stEl.id) !== -1 : (si === 0 || stage.id === 'I'))
+      : prevStages.has(stEl.id);
     stEl.className = 'stage' + (isGeneral?' general':'') + (stage.is_folder?' folder':'') + (stageOpen?' open':'');
 
     const header = document.createElement('div');
@@ -571,7 +590,7 @@ function render() {
         <span class="mini-bar"><span class="mini-fill" style="width:0%"></span></span>
       </span>
       <span class="chevron">▾</span>`;
-    header.onclick = () => stEl.classList.toggle('open');
+    header.onclick = () => { stEl.classList.toggle('open'); rememberOpen(); };
 
     const body = document.createElement('div');
     body.className = 'stage-body';
@@ -584,7 +603,8 @@ function render() {
       const isBuiltin = stage.sections.some(s => s.id === sec.id);
       const secEl = document.createElement('div');
       secEl.id = 'sec_' + sec.id;
-      secEl.className = 'section' + (isOQ?' open-q':'') + (!firstRender && prevSecs.has(secEl.id) ? ' open' : '');
+      const secOpen = firstRender ? saved.secs.indexOf(secEl.id) !== -1 : prevSecs.has(secEl.id);
+      secEl.className = 'section' + (isOQ?' open-q':'') + (secOpen ? ' open' : '');
 
       const sh = document.createElement('div');
       sh.className = 'section-header';
@@ -594,7 +614,7 @@ function render() {
         <button class="sec-edit" title="Переименовать папку" onclick="event.stopPropagation();startRenameSection('${sec.id}')">✎</button>
         <button class="sec-del" title="Удалить папку" onclick="event.stopPropagation();deleteSection('${sec.id}','${stage.id}',${isBuiltin})">✕</button>
         <span class="sec-chevron">▾</span>`;
-      sh.onclick = () => secEl.classList.toggle('open');
+      sh.onclick = () => { secEl.classList.toggle('open'); rememberOpen(); };
 
       const tasksEl = document.createElement('div');
       tasksEl.className = 'section-tasks';
@@ -645,6 +665,7 @@ function render() {
   });
   updateStats();
   updateSectionCounts();
+  rememberOpen();
 }
 
 // ── filters ───────────────────────────────────────────────────────────────────
